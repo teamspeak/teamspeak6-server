@@ -15,7 +15,7 @@ This document outlines the most commonly used command-line parameters and their 
 |-------------------------------|--------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--config-file <file>`        | `TSSERVER_CONFIG_FILE`         | Specifies the configuration file to load (e.g., `tsserver.yaml`).                                                                                     |
 | `--license-path <path>`       | `TSSERVER_LICENSE_PATH`        | Directory path where the server will look for the `licensekey.dat` file.                                                                              |
-| `--accept-license`            | `TSSERVER_LICENSE_ACCEPTED`    | Use the --accept-license flag or set the environment variable to 1 or accept to confirm that you have read and accepted the server license agreement. |
+| `--accept-license`            | `TSSERVER_LICENSE_ACCEPTED`    | Use the `--accept-license` flag or set the environment variable to `accept` to confirm that you have read and accepted the server license agreement.  |
 | `--default-voice-port <port>` | `TSSERVER_DEFAULT_PORT`        | Permanently sets the default UDP voice port for the first virtual server created (Default: 9987).                                                     |
 | `--log-timezone <zone>`       | `TSSERVER_LOG_TIMEZONE`        | Time zone used for log timestamps, `utc` (default) or `local`. On Windows, `local` requires Windows 10 1903 / Windows Server 2022 or later.           |
 
@@ -52,12 +52,12 @@ When enabled, the server stores channel files in an S3 compatible bucket and han
 |----------------------------------|------------------------------------|---------------------------------------------------------------------------------------|
 | `--db-plugin <plugin>`           | `TSSERVER_DATABASE_PLUGIN`         | Specifies the database plugin to use (e.g., `sqlite3`, `mariadb`).                    |
 | `--db-host <host>`               | `TSSERVER_DATABASE_HOST`           | The hostname or IP address of your database server.                                   |
-| `--db-port <port>`               | `TSSERVER_DATABASE_PORT`           | The port used to connect to your database server.                                     |
+| `--db-port <port>`               | `TSSERVER_DATABASE_PORT`           | The port used to connect to your database server (Default: 5432). Set it to 3306 for a default MariaDB installation. |
 | `--db-name <name>`               | `TSSERVER_DATABASE_NAME`           | The name of the database to use.                                                      |
 | `--db-username <user>`           | `TSSERVER_DATABASE_USERNAME`       | The username for database authentication.                                             |
 | `--db-password <pass>`           | `TSSERVER_DATABASE_PASSWORD`       | The password for database authentication.                                             |
 | `--db-connections <num>`         | `TSSERVER_DATABASE_CONNECTIONS`    | Number of connections to establish to the database (Default: 10).                     |
-| `--db-sql-create-path <path>`    | `TSSERVER_DATABASE_SQL_CREATE_PATH`| The path for the database creation scripts (e.g., `create_mariadb`, `create_sqlite`). |
+| `--db-sql-create-path <path>`    | `TSSERVER_DATABASE_SQL_CREATE_PATH`| Folder with the database creation scripts. When it is not set, the server takes `create_sqlite` or `create_mariadb` to match the plugin. The Docker image presets the SQLite folder, so set `create_mariadb` there when you use MariaDB. |
 
 ---
 
@@ -75,6 +75,27 @@ When enabled, the server stores channel files in an S3 compatible bucket and han
 | `--query-admin-api-key <key>`   | `TSSERVER_QUERY_ADMIN_API_KEY`   | Sets the Web Query API key of the serveradmin account.                      |
 | `--query-ssh-allow-guest <0/1>` | `TSSERVER_QUERY_SSH_ALLOW_GUEST` | Allow unauthenticated guest sessions on SSH (user `guest`), (Default: 1).   |
 | `--query-http-allow-guest <0/1>`| `TSSERVER_QUERY_HTTP_ALLOW_GUEST`| Allow unauthenticated guest requests on Web Query, (Default: 1).            |
+
+---
+
+#### Guest ServerQuery Access
+
+Since 6.0.0-beta13 the query interfaces accept guests, meaning sessions without a query login or API key. Guest access is **enabled by default** on every query interface that is enabled.
+
+**SSH query**
+
+- Connect as user `guest`, no password is asked: `ssh -p 10022 guest@<host>`.
+- The session has the permissions of the Guest Server Query group. By default that allows `help`, `version`, `whoami`, `use` to select a virtual server and `login` to switch to a regular query account. Every other command is checked against the permission system as usual, so `serverlist`, `channellist` or `clientlist` are refused until the group has the permission.
+- Disable with `--query-ssh-allow-guest=0` or `TSSERVER_QUERY_SSH_ALLOW_GUEST=0`.
+
+**Web Query (HTTP and HTTPS)**
+
+- A request without an API key runs in the `guest` scope instead of being refused.
+- Only these commands are available in the guest scope: `channelgrouplist`, `channellist`, `clientlist`, `hostinfo`, `instanceinfo`, `permissionlist`, `version`, `whoami`. Any other command answers with "command not allowed for guest access".
+- The Guest Server Query group permissions apply on top, so a command from the list still fails when the group lacks the permission for it. With the default group, `version` and `whoami` work and `channellist` is refused.
+- Disable with `--query-http-allow-guest=0` or `TSSERVER_QUERY_HTTP_ALLOW_GUEST=0`.
+
+**Security note:** if the query ports are reachable from the internet, anyone can open a guest session. Set both options to `0` if you do not want that, or limit what guests can see through the Guest Server Query group permissions. In the configuration file the keys are `query.ssh.allow-guest` and `query.http.allow-guest`.
 
 ---
 
@@ -98,17 +119,24 @@ The defaults suit most servers. Change these only when you have measured a reaso
 
 | Parameter                        | Environment Variable             | Description                                                                            |
 |----------------------------------|----------------------------------|----------------------------------------------------------------------------------------|
-| `--threads-voice-udp <n>`        | `TSSERVER_VOICE_UDP_THREADS`     | Threads for UDP socket send/receive, shared by all packet types (Default: 16).         |
-| `--threads-voice <n>`            | `TSSERVER_VOICE_THREADS`         | Threads per virtual server for voice packets (Default: 4).                             |
-| `--threads-command <n>`          | `TSSERVER_COMMAND_THREADS`       | Threads per virtual server for command packets (Default: 4).                           |
-| `--threads-ack <n>`              | `TSSERVER_ACK_THREADS`           | Threads per virtual server for acknowledge packets (Default: 3).                       |
-| `--threads-ping <n>`             | `TSSERVER_PING_THREADS`          | Threads per virtual server for ping and pong packets (Default: 2).                     |
-| `--threads-init <n>`             | `TSSERVER_INIT_THREADS`          | Threads per virtual server for connection initialization packets (Default: 2).         |
+| `--threads-voice-udp <n>`        | `TSSERVER_VOICE_UDP_THREADS`     | Threads for UDP socket send/receive, shared by all packet types and virtual servers (Default: 0, derived from the CPU cores). |
+| `--threads-pool-voice <n>`       | `TSSERVER_VOICE_POOL_THREADS`    | Threads for voice packets, shared by all virtual servers (Default: 0, derived from the CPU cores). |
+| `--threads-pool-command <n>`     | `TSSERVER_COMMAND_POOL_THREADS`  | Threads for command packets, shared by all virtual servers (Default: 0, see the note below). |
+| `--threads-pool-ack <n>`         | `TSSERVER_ACK_POOL_THREADS`      | Threads for acknowledge packets, shared by all virtual servers (Default: 0, derived from the CPU cores). |
+| `--threads-pool-ping <n>`        | `TSSERVER_PING_POOL_THREADS`     | Threads for ping and pong packets, shared by all virtual servers (Default: 0, derived from the CPU cores). |
+| `--threads-pool-init <n>`        | `TSSERVER_INIT_POOL_THREADS`     | Threads for connection initialization packets, shared by all virtual servers (Default: 0, derived from the CPU cores). |
+| `--threads-voice <n>`            | `TSSERVER_VOICE_THREADS`         | Most voice tasks of one virtual server that run at once (Default: 0, the pool is shared out over the running virtual servers). |
+| `--threads-command <n>`          | `TSSERVER_COMMAND_THREADS`       | Most command tasks of one virtual server that run at once (Default: 0).                |
+| `--threads-ack <n>`              | `TSSERVER_ACK_THREADS`           | Most acknowledge tasks of one virtual server that run at once (Default: 0).            |
+| `--threads-ping <n>`             | `TSSERVER_PING_THREADS`          | Most ping tasks of one virtual server that run at once (Default: 0).                   |
+| `--threads-init <n>`             | `TSSERVER_INIT_THREADS`          | Most init tasks of one virtual server that run at once (Default: 0).                   |
 | `--socket-read-depth <n>`        | `TSSERVER_SOCKET_READ_DEPTH`     | Concurrent receives per UDP socket, only worthwhile at high packet rates (Default: 4). |
 | `--socket-receive-buffer <bytes>`| `TSSERVER_SOCKET_RECEIVE_BUFFER` | UDP receive buffer, clamped by the kernel to `net.core.rmem_max` (Default: 4194304).   |
 | `--socket-send-buffer <bytes>`   | `TSSERVER_SOCKET_SEND_BUFFER`    | UDP send buffer, clamped by the kernel to `net.core.wmem_max` (Default: 4194304).      |
 
 ### Example `tsserver.yaml` Configuration
+
+The file below holds the default values of the options described here, in the form the server writes them with `--write-config-file`. The written file has a comment for each entry and a few more entries that are reserved for internal use; leave those unchanged. In the Docker image `sql-path`, `sql-create-path` (SQLite) and `documentation-path` are preset through environment variables.
 
 ```yaml
 server:
@@ -118,9 +146,10 @@ server:
     - 0.0.0.0
     - "::"
   machine-id: ""
-  threads-voice-udp: 5
+  threads-voice-udp: 0
   log-path: logs
   log-append: 0
+  log-timezone: utc
   no-default-virtual-server: 0
   filetransfer-port: 30033
   filetransfer-ip:
@@ -131,11 +160,14 @@ server:
   http-proxy: ""
   accept-license: accept
   crashdump-path: crashdumps
-
+  daemon: 0
+  pid-file: ""
+  hints-enabled: 0
+  maxmind-db-path: ""
   database:
     plugin: sqlite3
-    sql-path: /opt/tsserver/sql/
-    sql-create-path: /opt/tsserver/sql/create_sqlite/
+    sql-path: sql
+    sql-create-path: ""
     client-keep-days: 30
     config:
       skip-integrity-check: 0
@@ -148,19 +180,18 @@ server:
       password: ""
       connections: 10
       log-queries: 0
-
   query:
-    pool-size: 2
-    log-timing: 3600
+    pool-size: 0
+    log-timing: 0
     ip-allow-list: query_ip_allowlist.txt
     ip-block-list: query_ip_denylist.txt
     admin-password: ""
+    admin-api-key: ""
     log-commands: 0
     skip-brute-force-check: 0
     buffer-mb: 20
     documentation-path: serverquerydocs
     timeout: 300
-
     ssh:
       enable: 0
       port: 10022
@@ -168,14 +199,14 @@ server:
         - 0.0.0.0
         - "::"
       rsa-key: ssh_host_rsa_key
-
+      allow-guest: 1
     http:
       enable: 0
       port: 10080
       ip:
         - 0.0.0.0
         - "::"
-
+      allow-guest: 1
     https:
       enable: 0
       port: 10443
@@ -184,7 +215,42 @@ server:
         - "::"
       certificate: ""
       private-key: ""
+net:
+  socket-receive-buffer: 4194304
+  socket-send-buffer: 4194304
+threads:
+  command: 0
+  voice: 0
+  ack: 0
+  ping: 0
+  init: 0
+  pool-command: 0
+  pool-voice: 0
+  pool-ack: 0
+  pool-ping: 0
+  pool-init: 0
+  socket-read-depth: 4
+metrics:
+  enable: 0
+  port: 9187
+  ip:
+    - 127.0.0.1
+    - ::1
+  voice: 0
+s3ft:
+  enabled: 0
+  access-key: ""
+  secret-key: ""
+  bucket: ""
+  domain: ""
+  account-id: ""
+  region: ""
+  presigned-url-expiration: 300
 ```
+
+When an option is set in more than one way, the command line wins over the configuration file, and the configuration file wins over the environment. An environment variable therefore has no effect for an option that is set in `tsserver.yaml`.
+
+Options that take several addresses (`voice-ip`, `filetransfer-ip`, the query `ip` options) take them as a comma separated list (`--voice-ip 0.0.0.0,::`), on the command line, in the file and in an environment variable. On the command line they may also be separate values (`--voice-ip 0.0.0.0 ::`), in the file also a YAML list.
 
 ### Further Parameters and Environment Variables
 
@@ -199,7 +265,7 @@ server:
 
   * Confirms you have read and accepted the server license agreement.
   * **Type:** `BOOLEAN FLAG`
-  * **Environment Variable:** `TSSERVER_LICENSE_ACCEPTED`
+  * **Environment Variable:** `TSSERVER_LICENSE_ACCEPTED`, the only accepted value is `accept`
 
 * **`--write-config-file`**
 
@@ -245,10 +311,11 @@ server:
   * **Type:** `STRING`
   * **Environment Variable:** `TSSERVER_MACHINE_ID`
 
-* **`--threads-voice-udp [16]`**
+* **`--threads-voice-udp [0]`**
 
   * Threads for UDP socket send/receive, shared by all packet types and virtual servers.
-  * **Type:** `INTEGER in [1 - 32]`
+    `0` derives the number from the CPU cores.
+  * **Type:** `INTEGER in [0 - 32]`
   * **Environment Variable:** `TSSERVER_VOICE_UDP_THREADS`
 
 ---
@@ -381,9 +448,12 @@ server:
   * **Type:** `STRING`
   * **Environment Variable:** `TSSERVER_DATABASE_SQL_PATH`
 
-* **`--db-sql-create-path [create_sqlite]`**
+* **`--db-sql-create-path`**
 
-  * Subdirectory in SQL path to use for DB creation scripts.
+  * Subdirectory in SQL path to use for DB creation scripts. When it is not set, the server
+    takes the folder that belongs to the selected plugin (`create_sqlite` or `create_mariadb`).
+  * The Docker image presets this option to the SQLite folder. With MariaDB in Docker set it to
+    `create_mariadb`, as in the compose example, otherwise the database cannot be created.
   * **Type:** `STRING`
   * **Environment Variable:** `TSSERVER_DATABASE_SQL_CREATE_PATH`
 
@@ -414,7 +484,7 @@ server:
 
 * **`--db-port [5432]`**
 
-  * Database port.
+  * Database port. The default does not fit MariaDB, which usually listens on 3306.
   * **Type:** `INTEGER in [1 - 65535]`
   * **Environment Variable:** `TSSERVER_DATABASE_PORT`
 
@@ -458,10 +528,10 @@ server:
 
 #### Query Options
 
-* **`--query-pool-size [2]`**
+* **`--query-pool-size [0]`**
 
-  * How many threads to use for query command processing.
-  * **Type:** `INTEGER in [1 - 32]`
+  * How many threads to use for query command processing. `0` uses one thread.
+  * **Type:** `INTEGER in [0 - 32]`
   * **Environment Variable:** `TSSERVER_QUERY_POOL_SIZE`
 
 * **`--query-log-timing [0]`**
@@ -617,7 +687,7 @@ server:
 
   * Path to certificate file for HTTPS Web Query.
   * **Type:** `STRING`
-  * **Environment Variable:** `TSSERVER_QUERY_HTTPS_CERT`
+  * **Environment Variable:** `TSSERVER_QUERY_HTTPS_CERT` (`TSSERVER_QUERY_HTTPS_CERTIFICATE` is accepted as well)
 
 * **`--query-https-private-key`**
 
@@ -665,12 +735,6 @@ server:
   * **Type:** `STRING`
   * **Environment Variable:** `TSSERVER_MAXMIND_DB_PATH`
 
-* **`--administrative-domain`**
-
-  * Administrative domain for internal or regulatory identification.
-  * **Type:** `STRING`
-  * **Environment Variable:** `TSSERVER_ADMINISTRATIVE_DOMAIN`
-
 ---
 
 #### Metrics Options
@@ -709,14 +773,47 @@ server:
 
 The defaults suit most servers. Change these only when measurements call for it.
 
-* **`--threads-voice [4]`**, **`--threads-command [4]`**, **`--threads-ack [3]`**,
-  **`--threads-ping [2]`**, **`--threads-init [2]`**
+Packet processing threads are shared by all virtual servers of the instance. The number of
+threads no longer grows with every virtual server.
 
-  * Threads per virtual server for voice, command, acknowledge, ping/pong and connection
-    initialization packets.
-  * **Type:** `INTEGER in [1 - 32]`
+* **`--threads-pool-voice [0]`**, **`--threads-pool-command [0]`**, **`--threads-pool-ack [0]`**,
+  **`--threads-pool-ping [0]`**, **`--threads-pool-init [0]`**
+
+  * Size of the shared pool for voice, command, acknowledge, ping/pong and connection
+    initialization packets. `0` derives the size from the CPU cores.
+  * The command pool is the exception: commands wait on the database, so with `0` it also
+    grows with the number of running virtual servers, up to twice the number of database
+    connections (`--db-connections`). The server logs a warning when the growth stops at
+    that limit, and when a fixed value is higher than the advised limit, because commands
+    then wait for a free database connection. The server never refuses a value: raise
+    `--db-connections` or set `--threads-pool-command` to pick the size yourself.
+  * **Type:** `INTEGER in [0 - 64]`, for `--threads-pool-command` `INTEGER in [0 - 255]`
+  * **Environment Variables:** `TSSERVER_VOICE_POOL_THREADS`, `TSSERVER_COMMAND_POOL_THREADS`,
+    `TSSERVER_ACK_POOL_THREADS`, `TSSERVER_PING_POOL_THREADS`, `TSSERVER_INIT_POOL_THREADS`
+
+* **`--threads-voice [0]`**, **`--threads-command [0]`**, **`--threads-ack [0]`**,
+  **`--threads-ping [0]`**, **`--threads-init [0]`**
+
+  * The most tasks of one virtual server that run at once in each pool, so that one busy
+    virtual server cannot occupy a whole pool. `0` shares the pool out over the running
+    virtual servers.
+  * **Type:** `INTEGER in [0 - 64]`, for `--threads-command` `INTEGER in [0 - 255]`
   * **Environment Variables:** `TSSERVER_VOICE_THREADS`, `TSSERVER_COMMAND_THREADS`,
     `TSSERVER_ACK_THREADS`, `TSSERVER_PING_THREADS`, `TSSERVER_INIT_THREADS`
+
+* **`threads.virtual-servers`** (config file only)
+
+  * Own limits for single virtual servers, by virtual server ID. Each entry may set
+    `voice`, `command`, `ack`, `ping` and `init` (1 to 64, `command` up to 255). `--write-config-file` keeps an
+    existing list; it does not create an empty one.
+
+    ```yaml
+    threads:
+      virtual-servers:
+        - id: 1
+          command: 4
+          voice: 6
+    ```
 
 * **`--socket-read-depth [4]`**
 
